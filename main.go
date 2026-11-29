@@ -167,6 +167,7 @@ func main() {
 			}
 			fatal(err)
 		}
+		out = retuneExt(out, s)
 		fmt.Printf("saved to %s\n", out)
 	}
 }
