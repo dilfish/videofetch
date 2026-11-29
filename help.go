@@ -7,7 +7,8 @@ const helpText = `videofetch — 网页视频/图片抓取下载器
 
 给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi、HLS m3u8）
 和 <img> 图片附件并下载。支持断点续传、HLS AES-128 解密、防盗链
-Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / drrop.cc 密码解锁。
+Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
+drrop.cc 密码解锁。
 
 用法
   videofetch -url <页面URL> [flags]     # 提取并下载（默认下载全部行）
@@ -32,6 +33,7 @@ Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / drrop.cc 密码解锁。
   videofetch -url https://example.com/post.html -referer https://example.com/ \
              -ua "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."
   videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113      # 密码解锁
+  videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113   # 同一套密码门
   videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
 
 输出命名
@@ -56,14 +58,18 @@ Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / drrop.cc 密码解锁。
               也会被抓成 label=canvas 的行，这类调用不做同域过滤。
               注意：-pick 引用图片行时，本次运行必须带 -images，
               否则图片行根本不会被提取，行号会越界
-  -ex         常规提取不到流时，尝试站点解锁流程（当前支持 lurl.cc 密码门、
-              drrop.cc 密码视频）。页面本来就没锁时自动退回普通提取，
-              默认行为不变
+  -ex         常规提取不到流时，尝试站点解锁流程（当前支持 lurl.cc /
+              lurlcdn.cc / myppt.cc 的密码门、drrop.cc 密码视频）。页面本来
+              就没锁时自动退回普通提取，默认行为不变
   -pass       -ex 解锁流程用的密码。
-              lurl.cc: 页内 JS 的 pp_a 反爬哈希在本地复算 → POST
-              session.php → 带 session cookie 重抓页面。注意 lurl 对错误
-              密码也回 SUCCESS，真实判据是解锁后页面有没有媒体，拿不到会
-              报 "wrong password?"
+              lurl.cc / lurlcdn.cc / myppt.cc 属同一套密码门：页内 JS 的
+              pp_a 反爬哈希在本地复算 → POST session.php（跟随重定向到真正
+              出表单的域名）→ 带 session cookie 重抓页面。myppt 的字段名是
+              混淆的（GETdpcha2omin / encrypt_pass_xxxxx / pasahaicsword），
+              还带一个必须留空的行为陷阱（myppt_fuck），按 placeholder 与
+              字段前缀识别而不是写死名字。注意这套门对错误密码也可能回
+              SUCCESS，真实判据是解锁后页面有没有媒体，拿不到会报
+              "wrong password?"
               drrop.cc: POST /api/verify-password 换签名流地址（token 5
               分钟有效、支持 Range、不绑 cookie）；错密码直接报
               wrong_password

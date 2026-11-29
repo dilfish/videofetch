@@ -40,8 +40,8 @@ func TestParseLurlGate(t *testing.T) {
 	if g.id != "h3Uvq" || g.ppT != "1794646491" || g.ppN != "21ebc23c704f2228" {
 		t.Fatalf("gate fields wrong: %+v", g)
 	}
-	if g.encryptPass != "eE1JTnBvWVRLQUZyMkkyblp6Ujc1Zz09OjqKG8omiMu1Nk3sOdplA/6k" {
-		t.Fatalf("encrypt_pass wrong: %q", g.encryptPass)
+	if g.encryptVal != "eE1JTnBvWVRLQUZyMkkyblp6Ujc1Zz09OjqKG8omiMu1Nk3sOdplA/6k" {
+		t.Fatalf("encrypt_pass wrong: %q", g.encryptVal)
 	}
 	if g.dataPP != "cdfa0b86b7c65ad0" {
 		t.Fatalf("data-pp wrong: %q", g.dataPP)

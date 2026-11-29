@@ -99,14 +99,15 @@ func main() {
 					fatal(err)
 				}
 				if len(streams) == 0 && !*images {
-					// lurl.cc returns {"type":"SUCCESS"} even for a wrong
-					// password; the real check is whether the re-fetched page
-					// now exposes media. With -images an image-only page
-					// (lurl.cc photo albums) legitimately has no video, so
-					// leave the verdict to the final emptiness check below:
-					// extractImages still needs the session this unlock left
-					// in the jar, and it runs after this block.
-					fatal(fmt.Errorf("lurl.cc unlock succeeded but %s still exposes no media (wrong password?)", *pageURL))
+					// The ppt family (lurl.cc / lurlcdn.cc / myppt.cc)
+					// answers SUCCESS even for a wrong password; the real
+					// check is whether the re-fetched page now exposes
+					// media. With -images an image-only page (lurl.cc photo
+					// albums) legitimately has no video, so leave the verdict
+					// to the final emptiness check below: extractImages still
+					// needs the session this unlock left in the jar, and it
+					// runs after this block.
+					fatal(fmt.Errorf("password unlock succeeded but %s still exposes no media (wrong password?)", *pageURL))
 				}
 			}
 		}

@@ -77,15 +77,34 @@ func NewClient(proxyURL, referer, ua string, headerTimeout time.Duration) (*Clie
 
 // GetBytes performs a GET and returns the full body, failing on non-200.
 func (c *Client) GetBytes(u string) ([]byte, error) {
+	body, _, err := c.GetBytesFinal(u)
+	return body, err
+}
+
+// GetBytesFinal is GetBytes plus the URL the request actually landed on after
+// redirects (lurlcdn.cc/d/<id> bounces to lurl.cc/<id>, and the unlock POST
+// must go to the host that served the gate page).
+func (c *Client) GetBytesFinal(u string) ([]byte, *url.URL, error) {
 	resp, err := c.Get(u)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
+		return nil, nil, fmt.Errorf("GET %s: %s", u, resp.Status)
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, err
+	}
+	final := resp.Request.URL
+	if final == nil {
+		final, err = url.Parse(u)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return body, final, nil
 }
 
 // Get performs a GET with the client's default headers.

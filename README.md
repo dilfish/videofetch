@@ -75,8 +75,11 @@ videofetch -url <页面URL> -referer https://example.com/ -ua "Mozilla/5.0 ..."
 # -pick 选的是播放器，-quality 选编码：明确要所选播放器的 h264 变体
 videofetch -url <页面URL> -pick 1,3 -quality h264
 
-# 站点解锁：页面初始抓不到流时走站点解锁流程（支持 lurl.cc 密码门、drrop.cc 密码视频）
+# 站点解锁：页面初始抓不到流时走站点解锁流程
+# （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频）
 videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
+videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
+videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
 videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
 
 # 完整参数
@@ -100,8 +103,8 @@ videofetch -url <页面URL> -proxy socks5://localhost:1140 \
 | `-workers` | 8 | HLS 分片并发数 |
 | `-timeout` | 60 | HTTP 响应头超时（秒） |
 | `-images` | false | 同时提取 `<img>` 图片附件：在 `-list` 里以 kind `image` 显示，按直链下载；懒加载属性（`data-src`/`ess-data`/`file` 等）优先于 `src`，同域图片（logo/头像/表情）自动跳过；`canvas_img('<url>')` 画到 `<canvas>` 的附件（lurl.cc 照片页）同样提取，记为 label `canvas` 且不做同域过滤；单张失败只跳过不中断。`-pick` 行号同样适用 |
-| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc 密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效）。无锁页面自动退回普通提取，默认行为不变 |
-| `-pass` | 无 | `-ex` 站点解锁用的密码；lurl.cc 对错误密码也回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password |
+| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效）。无锁页面自动退回普通提取，默认行为不变 |
+| `-pass` | 无 | `-ex` 站点解锁用的密码；这套 ppt 系密码门对错误密码也可能回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password |
 
 ## 局域网视频服务
 
@@ -133,19 +136,24 @@ videofetch -serve -addr 127.0.0.1:8080
 - **被墙域名**：加 `-proxy socks5://...`，代理端解析 DNS 避免污染。
 - **不支持的**：DRM（Widevine / FairPlay）、`SAMPLE-AES` 加密、`BYTERANGE` 分片（少见，遇到会明确报错而不是产出坏文件）。
 
-## 站点解锁原理（lurl.cc / drrop.cc）
+## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc）
 
-这两类站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go`）：
+这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go`）：
 
-**lurl.cc —— 页面密码门 + 反爬哈希**
+**lurl.cc / lurlcdn.cc / myppt.cc —— 同一套页面密码门 + 反爬哈希**
 
+- 同一家（ppt 系）的三个域名，模板一模一样，只是字段名和路径不同：
+  - `lurl.cc/<id>`、`lurlcdn.cc/d/<id>`（**lurlcdn 只是别名入口，会 302 到 `lurl.cc/<id>`**，所以解锁 POST 必须跟着重定向到真正出表单的域名）、`myppt.cc/<id>` 与 `myppt.cc/s/<id>`（后者只是多一层前缀，302 回 `/<id>`）
+  - 字段名：lurl 是干净名字（`GETdomin` / `encrypt_pass` / `password`），myppt 全混淆（`GETdpcha2omin` / `encrypt_pass_vokgj` / `pasahaicsword`），后缀每次部署/每次请求都可能变
+  - myppt 的 `encrypt_pass_*` 输入框在 HTML 里是空的，token 由内联 JS `var encrypt_pass_xxx = "…"` 赋进去，必须去 JS 里取
+  - myppt 还多一个诱饵文本框 `myppt_fuck`：浏览器序列化表单时提交空值，脚本直接抄字段名会漏掉它；检测因此按 placeholder（`輸入密碼`）/ 字段前缀（`GET*`、`encrypt_pass*`）来做，不写死名字（`parseLurlGate`）
 - 页面 HTML 里本来就有 `<video><source>` 直链，但外层套了密码门：未解锁时服务器不渲染 source，只渲染一个密码表单
 - 表单里除了密码还有 `pp_a` 字段：页面内联 JS 用一个 FNV-1a 变体哈希对随机的 `data-pp` 字符串现场计算（防脚本直提）；`videofetch` 在 Go 里复算同样的哈希（`computePpA`，`lurl_test.go` 里有用站点原始 JS 在 node 里验证过的向量）
 - 两个坑：
-  - **每个页面都带这段表单/JS 模板**（广告占位 `iyl-data='http://a.d/adblo_ck.jpg'` 也是模板的一部分），所以"页面里有 form_password/session.php 字样"不是密码门的证据；真门的特征是 `<input name="encrypt_pass">` 等隐藏字段存在（`parseLurlGate` 按此判断）；"页面无 `<source>`"由调用侧保证——只有常规提取不到流（`len(streams)==0`）才会进解锁流程，无锁页面自动退回普通提取
-  - **服务端对错误密码也返回 SUCCESS**，真实判据是解锁后重抓的页面有没有媒体，没有就报 "wrong password?"
+  - **每个页面都带这段表单/JS 模板**（广告占位 `iyl-data='http://a.d/adblo_ck.jpg'` 也是模板的一部分），所以"页面里有 form_password/session.php 字样"不是密码门的证据；真门的特征是 `encrypt_pass*` 隐藏字段 + `data-pp` 同时存在（`parseLurlGate` 按此判断）；"页面无 `<source>`"由调用侧保证——只有常规提取不到流（`len(streams)==0`）才会进解锁流程，无锁页面自动退回普通提取
+  - **服务端对错误密码也可能返回 SUCCESS**（`text` 是"輸入密碼"这类提示），真实判据是解锁后重抓的页面有没有媒体，没有就报 "wrong password?"
 - `data-pp` 每次刷新都重新生成，pp_a 相关的测试向量只和其输入字符串配对才有意义
-- 解锁成功后 session cookie 留在 client 的 cookie jar 里，重抓页面和媒体下载都带着它
+- 解锁成功后 session cookie 留在 client 的 cookie jar 里，重抓页面和媒体下载都带着它；同时把 Referer 改成**完整页面 URL**（myppt 的媒体 CDN `mpr*.myppt.cc` 拒绝对裸 origin 的请求，实测 403，浏览器也是发完整 URL）
 
 **drrop.cc —— Next.js SPA，媒体地址只在解锁后的 JSON API 里**
 
@@ -155,6 +163,6 @@ videofetch -serve -addr 127.0.0.1:8080
 - 错误语义可靠：错密码明确返回 `wrong_password`（和 lurl 相反）
 - 没带 `-pass` 时会明确报错提示补上，而不是产出空文件
 
-**这两家的媒体 CDN 都有防盗链**（`r2limit*.lurl.cc`、`mplimit*.myppt.cc` 等），裸拉 403；`-ex` 流程下载时默认带页面 origin 的 Referer，一般无需手工处理。myppt.cc 这类站的**页面本身还会拦 Go/HTTP 客户端的指纹**（403），遇到时用浏览器 UA 的 curl 先确认页面可达，再判断是不是需要代理或解锁流程。
+**这几家的媒体 CDN 都有防盗链**（`r2limit*.lurl.cc`、`mpr*.myppt.cc` 等），裸拉 403；`-ex` 流程下载时 Referer 会切成完整页面 URL，一般无需手工处理。myppt 页面在短时间内连续抓取时会回 403「存取已暫時受限」，隔几秒重试即可，不必急着上代理。
 
 仅用于你有权下载的内容。
