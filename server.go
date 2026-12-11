@@ -51,7 +51,17 @@ func runServer(addr, dir string) error {
 	mux.HandleFunc("/videos/", handleStream(dir))
 
 	printURLs(addr, dir)
-	return http.ListenAndServe(addr, mux)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// Neither ReadTimeout nor WriteTimeout is set: both are end-to-end
+		// deadlines, so they would cut off a long video stream mid-playback.
+		// ReadHeaderTimeout stops slowloris header stalls and IdleTimeout
+		// reaps keep-alive connections that stop talking.
+	}
+	return srv.ListenAndServe()
 }
 
 // printURLs logs how to reach the server: the local URL, every LAN URL, and
