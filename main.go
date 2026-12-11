@@ -27,7 +27,7 @@ func main() {
 		workers = flag.Int("workers", 8, "HLS segment download concurrency")
 		quality = flag.String("quality", "best", "stream preference: best / lowest (master playlist bandwidth), h264 / h265 (dual-encoding players)")
 		images  = flag.Bool("images", false, "also extract image attachments (<img> off-host urls); shown as kind image rows and downloaded as-is")
-		timeout = flag.Int("timeout", 60, "HTTP response-header timeout in seconds")
+		timeout = flag.Int("timeout", 60, "HTTP response-header timeout in seconds; also bounds how long a body read may stall")
 		ex      = flag.Bool("ex", false, "when no stream is found, retry via the site's unlock flow (lurl.cc password gate, drrop.cc password videos; combine with -pass)")
 		pass    = flag.String("pass", "", "password for -ex unlock flows")
 		serve   = flag.Bool("serve", false, "run the video management HTTP server instead of downloading")

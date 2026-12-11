@@ -258,7 +258,7 @@ func (c *Client) unlockLurl(pageURL, password string) (gated bool, err error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("Referer", finalURL.String())
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return true, fmt.Errorf("unlock POST: %w", err)
 	}

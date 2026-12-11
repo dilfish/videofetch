@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -21,6 +23,7 @@ type Client struct {
 	http    *http.Client
 	referer string
 	ua      string
+	idle    time.Duration // response-body idle read timeout; <=0 disables it
 }
 
 func NewClient(proxyURL, referer, ua string, headerTimeout time.Duration) (*Client, error) {
@@ -72,6 +75,7 @@ func NewClient(proxyURL, referer, ua string, headerTimeout time.Duration) (*Clie
 		http:    &http.Client{Transport: tr}, // no overall timeout: downloads can be long
 		referer: referer,
 		ua:      ua,
+		idle:    headerTimeout,
 	}, nil
 }
 
@@ -93,9 +97,9 @@ func (c *Client) GetBytesFinal(u string) ([]byte, *url.URL, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, fmt.Errorf("GET %s: %s", u, resp.Status)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readAllLimited(resp.Body, maxResponseBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("GET %s: %w", u, err)
 	}
 	final := resp.Request.URL
 	if final == nil {
@@ -114,7 +118,7 @@ func (c *Client) Get(u string) (*http.Response, error) {
 		return nil, err
 	}
 	c.applyHeaders(req)
-	return c.http.Do(req)
+	return c.do(req)
 }
 
 // Head performs a HEAD request with the client's default headers.
@@ -124,7 +128,7 @@ func (c *Client) Head(u string) (*http.Response, error) {
 		return nil, err
 	}
 	c.applyHeaders(req)
-	return c.http.Do(req)
+	return c.do(req)
 }
 
 // PostJSON sends a JSON body and decodes the 200 reply into into. Non-200
@@ -137,19 +141,99 @@ func (c *Client) PostJSON(u string, body []byte, into interface{}) error {
 	}
 	c.applyHeaders(req)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	data, err := readAllLimited(resp.Body, maxResponseBytes)
 	if err != nil {
-		return err
+		return fmt.Errorf("POST %s: %w", u, err)
 	}
 	if err := json.Unmarshal(data, into); err != nil {
 		return fmt.Errorf("POST %s: %s: %w", u, resp.Status, err)
 	}
 	return nil
+}
+
+// do runs req and gives its body an idle read timeout. Every request goes
+// through here so a stalled CDN cannot hang the program forever; the timeout
+// is per read, not an overall deadline, so long downloads still work as long
+// as bytes keep arriving.
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if c.idle > 0 && resp.Body != nil && resp.Body != http.NoBody {
+		resp.Body = newIdleTimeoutBody(resp.Body, c.idle)
+	}
+	return resp, nil
+}
+
+// maxResponseBytes caps bodies read through GetBytesFinal/PostJSON so a
+// broken or hostile server cannot make the process buffer an unbounded
+// response. HLS segments are the largest bodies fetched this way; 256 MiB
+// leaves room for high-bitrate segments while still failing runaway replies.
+const maxResponseBytes int64 = 256 << 20
+
+// readAllLimited reads r fully, returning an error once more than limit bytes
+// are available instead of growing the buffer without bound.
+func readAllLimited(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("response body exceeds %d-byte limit", limit)
+	}
+	return b, nil
+}
+
+// idleTimeoutBody aborts a response body read when no data arrives for the
+// configured duration. It is not an overall deadline: a slow but progressing
+// download keeps resetting the timer.
+type idleTimeoutBody struct {
+	rc       io.ReadCloser
+	timeout  time.Duration
+	timer    *time.Timer
+	timedOut atomic.Bool
+	closed   atomic.Bool
+	closeOne sync.Once
+}
+
+func newIdleTimeoutBody(rc io.ReadCloser, timeout time.Duration) *idleTimeoutBody {
+	b := &idleTimeoutBody{rc: rc, timeout: timeout}
+	b.timer = time.AfterFunc(timeout, func() {
+		b.timedOut.Store(true)
+		b.closeUnderlying()
+	})
+	return b
+}
+
+func (b *idleTimeoutBody) Read(p []byte) (int, error) {
+	n, err := b.rc.Read(p)
+	if n > 0 && !b.timedOut.Load() && !b.closed.Load() {
+		b.timer.Reset(b.timeout)
+	}
+	if err != nil && b.timedOut.Load() {
+		return n, fmt.Errorf("read timed out after %s without data", b.timeout)
+	}
+	return n, err
+}
+
+func (b *idleTimeoutBody) Close() error {
+	b.timer.Stop()
+	return b.closeUnderlying()
+}
+
+func (b *idleTimeoutBody) closeUnderlying() error {
+	var err error
+	b.closeOne.Do(func() {
+		b.closed.Store(true)
+		err = b.rc.Close()
+	})
+	return err
 }
 
 func (c *Client) applyHeaders(req *http.Request) {

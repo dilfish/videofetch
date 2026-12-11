@@ -78,7 +78,8 @@ drrop.cc 密码解锁。
   -referer    防盗链 Referer，默认页面自身 origin
   -ua         User-Agent，默认 Chrome 126 (macOS)
   -workers    HLS 分片下载并发数（默认 8）
-  -timeout    HTTP 响应头超时秒数（默认 60）
+  -timeout    HTTP 响应头超时秒数（默认 60）；响应体读取超过该时长没有新数据
+              也会中止，避免连接卡死
   -serve      运行 HTTP 文件管理服务；-addr 监听地址（默认 127.0.0.1:8080，
               :8080 才对 LAN 开放）、-dir 服务目录（默认 .）
   -v          打印 Go build 信息并退出

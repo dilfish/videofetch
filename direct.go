@@ -10,12 +10,16 @@ import (
 
 // DownloadDirect streams a plain file (mp4/webm/...) to outPath. When the
 // server supports ranges, an interrupted download resumes from the offset.
-func DownloadDirect(c *Client, u, outPath string) error {
+func DownloadDirect(c *Client, u, outPath string) (err error) {
 	f, err := os.Create(outPath)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("close %s: %w", outPath, cerr)
+		}
+	}()
 
 	var offset, total int64 = 0, -1
 	canResume := false
@@ -29,7 +33,7 @@ func DownloadDirect(c *Client, u, outPath string) error {
 		if offset > 0 {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 		}
-		resp, err := c.http.Do(req)
+		resp, err := c.do(req)
 		if err != nil {
 			lastErr = err
 			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
@@ -41,8 +45,14 @@ func DownloadDirect(c *Client, u, outPath string) error {
 		if resp.StatusCode == http.StatusOK && offset > 0 {
 			// Server ignored the Range header: restart from the beginning.
 			offset = 0
-			f.Truncate(0)
-			f.Seek(0, io.SeekStart)
+			if err := f.Truncate(0); err != nil {
+				resp.Body.Close()
+				return fmt.Errorf("truncate %s: %w", outPath, err)
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				resp.Body.Close()
+				return fmt.Errorf("seek %s: %w", outPath, err)
+			}
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 			resp.Body.Close()
@@ -84,8 +94,14 @@ func copyProgress(dst io.Writer, src io.Reader, offset, total int64) (int64, err
 	for {
 		m, err := src.Read(buf)
 		if m > 0 {
-			dst.Write(buf[:m])
-			n += int64(m)
+			nw, werr := dst.Write(buf[:m])
+			n += int64(nw)
+			if werr != nil {
+				return n, fmt.Errorf("write output: %w", werr)
+			}
+			if nw != m {
+				return n, fmt.Errorf("write output: %w", io.ErrShortWrite)
+			}
 			done := offset + n
 			if total > 0 {
 				pct := float64(done) / float64(total) * 100
