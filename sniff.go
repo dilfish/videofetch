@@ -15,7 +15,7 @@ func sniffExt(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only: only the first 12 bytes matter
 	var h [12]byte
 	if _, err := io.ReadFull(f, h[:]); err != nil {
 		return ""

@@ -84,9 +84,7 @@ func fetchSubscription(subURL string) ([]byte, error) {
 	// the subscription out of shell history / process listings. The file
 	// may hold either the subscription content itself or a single URL
 	// pointing at it (a pointer file), which is then fetched over HTTP.
-	if strings.HasPrefix(subURL, "file://") {
-		subURL = strings.TrimPrefix(subURL, "file://")
-	}
+	subURL = strings.TrimPrefix(subURL, "file://")
 	if st, err := os.Stat(subURL); err == nil && st.Mode().IsRegular() {
 		raw, err := os.ReadFile(subURL)
 		if err != nil {
@@ -107,7 +105,7 @@ func fetchSubscription(subURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET %s: %s", subURL, resp.Status)
 	}
@@ -457,7 +455,7 @@ func latestReleaseAPI() (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", nil, err
@@ -500,7 +498,7 @@ func latestTagFromWeb() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	loc := resp.Header.Get("Location")
 	i := strings.LastIndex(loc, "/tag/")
 	if i < 0 {
@@ -540,7 +538,7 @@ func bootstrapCore(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	if resp2.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download %s: %s", assetURL, resp2.Status)
 	}
@@ -548,12 +546,12 @@ func bootstrapCore(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmpTar.Name())
+	defer func() { _ = os.Remove(tmpTar.Name()) }()
 	if _, err := io.Copy(tmpTar, resp2.Body); err != nil {
-		tmpTar.Close()
+		_ = tmpTar.Close()
 		return "", err
 	}
-	tmpTar.Close()
+	_ = tmpTar.Close()
 
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return "", err
@@ -563,7 +561,7 @@ func bootstrapCore(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	if out, err := exec.Command("tar", "xf", tmpTar.Name(), "-C", scratch).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("tar: %v: %s", err, out)
 	}
@@ -650,7 +648,7 @@ func startCore(coreBin, cfgPath, logPath string) (int, error) {
 	cmd.Stderr = logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		logf.Close()
+		_ = logf.Close()
 		return 0, err
 	}
 	return cmd.Process.Pid, logf.Close()
@@ -661,7 +659,7 @@ func waitPort(port int, timeout time.Duration) bool {
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 500*time.Millisecond)
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			return true
 		}
 		time.Sleep(300 * time.Millisecond)
@@ -688,8 +686,8 @@ func healthCheck(port int, pass string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	return resp.Status, nil
 }
 
@@ -774,7 +772,7 @@ func exitGeo(port int, pass string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var g struct {
 		IP      string `json:"ip"`
 		Country string `json:"country"`
@@ -792,7 +790,7 @@ func stopCore(dir string) error {
 		return fmt.Errorf("no running proxywrapper state: %w", err)
 	}
 	if !processAlive(st.PID) {
-		os.Remove(filepath.Join(dir, stateFile))
+		_ = os.Remove(filepath.Join(dir, stateFile))
 		return fmt.Errorf("core pid %d not running (state cleaned)", st.PID)
 	}
 	if err := syscall.Kill(st.PID, syscall.SIGTERM); err != nil {
@@ -803,9 +801,9 @@ func stopCore(dir string) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	if processAlive(st.PID) {
-		syscall.Kill(st.PID, syscall.SIGKILL)
+		_ = syscall.Kill(st.PID, syscall.SIGKILL)
 	}
-	os.Remove(filepath.Join(dir, stateFile))
+	_ = os.Remove(filepath.Join(dir, stateFile))
 	fmt.Printf("stopped pid %d (node %q, port %d)\n", st.PID, st.Node, st.Port)
 	return nil
 }
@@ -928,16 +926,16 @@ func main() {
 	}
 
 	if !waitPort(*port, 15*time.Second) {
-		syscall.Kill(pid, syscall.SIGKILL)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 		logFile := filepath.Join(dir, "core-latest.log")
-		os.Rename(latestLog(dir), logFile)
+		_ = os.Rename(latestLog(dir), logFile)
 		b, _ := os.ReadFile(logFile)
 		fatal(fmt.Errorf("core did not open port %d; log tail: %s", *port, logTail(string(b))))
 	}
 
 	hStatus, err := healthCheck(*port, *pass)
 	if err != nil {
-		syscall.Kill(pid, syscall.SIGKILL)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 		fatal(fmt.Errorf("proxy health check failed: %v", err))
 	}
 

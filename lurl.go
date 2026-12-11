@@ -262,7 +262,7 @@ func (c *Client) unlockLurl(pageURL, password string) (gated bool, err error) {
 	if err != nil {
 		return true, fmt.Errorf("unlock POST: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var out struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`

@@ -178,7 +178,7 @@ func TestExtractImagesCanvas(t *testing.T) {
 	want := []string{
 		att.URL + "/i/2026/a.jpeg",
 		att.URL + "/i/2026/b.jpeg",
-		s.URL + "/same-host-pic.jpg",   // relative canvas URL stays (host filter off)
+		s.URL + "/same-host-pic.jpg",     // relative canvas URL stays (host filter off)
 		att.URL + "/i/2026/escaped.jpeg", // "\/" unescaped
 	}
 	if len(streams) != len(want) {
