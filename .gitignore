@@ -5,4 +5,8 @@
 .DS_Store
 .zcode/
 
+# proxywrapper local build artifacts (binary, sing-box release tarball + tree)
+/proxywrapper/proxywrapper
+/proxywrapper/sing-box-*
+
 ._*
