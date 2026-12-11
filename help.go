@@ -5,9 +5,9 @@ package main
 // loop, and every flag documents its default and its -list row semantics.
 const helpText = `videofetch — 网页视频/图片抓取下载器
 
-给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi、HLS m3u8）
-和 <img> 图片附件并下载。支持断点续传、HLS AES-128 解密、防盗链
-Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
+给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi/flv/ts、HLS m3u8）
+和 <img> 图片附件并下载。支持 Range 断点续传（见“行为细节”）、HLS AES-128
+解密、防盗链 Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
 drrop.cc 密码解锁。
 
 用法
@@ -80,15 +80,19 @@ drrop.cc 密码解锁。
   -workers    HLS 分片下载并发数（默认 8）
   -timeout    HTTP 响应头超时秒数（默认 60）；响应体读取超过该时长没有新数据
               也会中止，避免连接卡死
-  -serve      运行 HTTP 文件管理服务；-addr 监听地址（默认 127.0.0.1:8080，
-              :8080 才对 LAN 开放）、-dir 服务目录（默认 .）
+  -serve      运行 HTTP 文件管理服务；-addr 监听地址（默认 :8080，即所有网卡，
+              启动日志会打印局域网地址；用 127.0.0.1:8080 可限制为本机）、
+              -dir 服务目录（默认 .）。同网段设备可以访问页面，也能通过
+              DELETE /api/videos/<name> 删除视频（该接口没有鉴权），公共网络慎用
   -v          打印 Go build 信息并退出
 
 行为细节
-  - 断点续传：直链下载中断后按 Range 续传（最多 5 次重试）；服务器不支持
-    Range 时从头重下
+  - 直链续传：最多尝试 5 次。只有服务器返回过 206 Partial Content 才会断点
+    续传；首次传输就中断（没拿到 206）不会重试，直接报错。服务器在中途改回
+    200 时从头重下
   - HLS：自动解析 master 多码率列表、AES-128 解密、并发下分片；系统有
-    ffmpeg 时把 TS 转封装为 mp4，否则保留 TS
+    ffmpeg 时把 TS 转封装为 mp4，没有时文件仍以 .mp4 命名但内容保留原始
+    TS（会打印提示，可稍后用 ffmpeg 转封装）
   - 图片批下载中某张 404/TLS 失败只跳过该张，其余照常
   - 需要登录才可见的媒体（受保护账号、敏感内容）抓不到属正常现象
 `
