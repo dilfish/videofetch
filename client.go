@@ -85,15 +85,27 @@ func (c *Client) GetBytes(u string) ([]byte, error) {
 	return body, err
 }
 
+// GetBytesContext is GetBytes with a caller context: cancelling ctx aborts the
+// request in flight, which is how a failed playlist stops the segments that
+// are still downloading instead of waiting for every remaining one.
+func (c *Client) GetBytesContext(ctx context.Context, u string) ([]byte, error) {
+	body, _, err := c.getBytesFinal(ctx, u)
+	return body, err
+}
+
 // GetBytesFinal is GetBytes plus the URL the request actually landed on after
 // redirects (lurlcdn.cc/d/<id> bounces to lurl.cc/<id>, and the unlock POST
 // must go to the host that served the gate page).
 func (c *Client) GetBytesFinal(u string) ([]byte, *url.URL, error) {
-	resp, err := c.Get(u)
+	return c.getBytesFinal(context.Background(), u)
+}
+
+func (c *Client) getBytesFinal(ctx context.Context, u string) ([]byte, *url.URL, error) {
+	resp, err := c.get(ctx, u)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, fmt.Errorf("GET %s: %s", u, resp.Status)
 	}
@@ -113,7 +125,13 @@ func (c *Client) GetBytesFinal(u string) ([]byte, *url.URL, error) {
 
 // Get performs a GET with the client's default headers.
 func (c *Client) Get(u string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	return c.get(context.Background(), u)
+}
+
+// get is Get with a caller context, so a cancelled batch download aborts its
+// in-flight requests instead of letting each idle timeout expire.
+func (c *Client) get(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +163,7 @@ func (c *Client) PostJSON(u string, body []byte, into interface{}) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := readAllLimited(resp.Body, maxResponseBytes)
 	if err != nil {
 		return fmt.Errorf("POST %s: %w", u, err)
@@ -206,7 +224,7 @@ func newIdleTimeoutBody(rc io.ReadCloser, timeout time.Duration) *idleTimeoutBod
 	b := &idleTimeoutBody{rc: rc, timeout: timeout}
 	b.timer = time.AfterFunc(timeout, func() {
 		b.timedOut.Store(true)
-		b.closeUnderlying()
+		_ = b.closeUnderlying() // nothing to report: the reader gets the error
 	})
 	return b
 }

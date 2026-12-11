@@ -9,7 +9,10 @@ import (
 )
 
 // DownloadDirect streams a plain file (mp4/webm/...) to outPath. When the
-// server supports ranges, an interrupted download resumes from the offset.
+// server supports ranges, a transfer that dies mid-flight resumes from the
+// offset written so far, but only within this call: outPath is created (and
+// truncated) up front, so a second run starts from zero rather than continuing
+// an earlier partial file.
 func DownloadDirect(c *Client, u, outPath string) (err error) {
 	f, err := os.Create(outPath)
 	if err != nil {
@@ -36,7 +39,9 @@ func DownloadDirect(c *Client, u, outPath string) (err error) {
 		resp, err := c.do(req)
 		if err != nil {
 			lastErr = err
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			if attempt < 5 { // no point sleeping after the last attempt
+				time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			}
 			continue
 		}
 		if resp.StatusCode == http.StatusPartialContent {
@@ -46,16 +51,16 @@ func DownloadDirect(c *Client, u, outPath string) (err error) {
 			// Server ignored the Range header: restart from the beginning.
 			offset = 0
 			if err := f.Truncate(0); err != nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				return fmt.Errorf("truncate %s: %w", outPath, err)
 			}
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				return fmt.Errorf("seek %s: %w", outPath, err)
 			}
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return fmt.Errorf("GET %s: %s", u, resp.Status)
 		}
 		if total < 0 && resp.ContentLength > 0 {
@@ -63,7 +68,7 @@ func DownloadDirect(c *Client, u, outPath string) (err error) {
 			fmt.Printf("downloading %s (%.1f MB)\n", u, float64(total)/1e6)
 		}
 		n, err := copyProgress(f, resp.Body, offset, total)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		offset += n
 		if err == nil {
 			fmt.Println()
@@ -73,7 +78,9 @@ func DownloadDirect(c *Client, u, outPath string) (err error) {
 		if !canResume {
 			return fmt.Errorf("download interrupted and the server does not support resume: %w", err)
 		}
-		time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+		if attempt < 5 { // no point sleeping after the last attempt
+			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+		}
 	}
 	return fmt.Errorf("download failed after retries: %v", lastErr)
 }
@@ -84,7 +91,7 @@ func directSize(c *Client, u string) int64 {
 	if err != nil {
 		return -1
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	return resp.ContentLength
 }
 

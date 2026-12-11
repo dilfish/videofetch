@@ -2,7 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -69,5 +74,52 @@ func TestCopyProgressWriteErrors(t *testing.T) {
 	}
 	if _, err := copyProgress(shortWriter{}, strings.NewReader("hello"), 0, 5); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("copyProgress short write = %v, want io.ErrShortWrite", err)
+	}
+}
+
+// TestDownloadHLSCancelsAfterFirstFailure pins the fast-fail behaviour: once a
+// segment fails, the rest of the playlist is abandoned instead of being
+// downloaded in full before the error surfaces. With workers=1 the second
+// segment is never requested at all.
+func TestDownloadHLSCancelsAfterFirstFailure(t *testing.T) {
+	var mu sync.Mutex
+	secondHits, badHits := 0, 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/play.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4.0,\nbad.ts\n#EXTINF:4.0,\ngood.ts\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/bad.ts", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		badHits++
+		mu.Unlock()
+		http.Error(w, "gone", http.StatusNotFound)
+	})
+	mux.HandleFunc("/good.ts", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		secondHits++
+		mu.Unlock()
+		fmt.Fprint(w, "ts-bytes")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c, err := NewClient("", "", "ua", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.ts")
+	if err := DownloadHLS(c, srv.URL+"/play.m3u8", "best", out, 1); err == nil {
+		t.Fatal("DownloadHLS with a 404 segment: want an error, got nil")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("output %s exists after a failed download: %v", out, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if badHits != 3 { // one retry sequence: 3 attempts, never more
+		t.Errorf("first segment attempted %d times; want 3", badHits)
+	}
+	if secondHits != 0 {
+		t.Errorf("second segment requested %d time(s) after the first failed; want 0", secondHits)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/hex"
@@ -244,13 +245,20 @@ func aesDecrypt(data, key, iv []byte) ([]byte, error) {
 	return dec, nil
 }
 
-func fetchSegment(c *Client, u string, keyData, iv []byte) ([]byte, error) {
+// fetchSegment downloads one segment, decrypting it when the playlist carries
+// an AES-128 key. A cancelled ctx aborts the request instead of retrying.
+func fetchSegment(ctx context.Context, c *Client, u string, keyData, iv []byte) ([]byte, error) {
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		data, err := c.GetBytes(u)
+		data, err := c.GetBytesContext(ctx, u)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err // the batch was abandoned; do not retry
+			}
 			lastErr = err
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			if attempt < 3 { // no point sleeping after the last attempt
+				time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			}
 			continue
 		}
 		if keyData == nil {
@@ -270,7 +278,7 @@ func fetchPlaylist(c *Client, playlistURL, quality string, workers int) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	var buf bytes.Buffer
 	if err := fetchPlaylistTo(c, playlistURL, quality, workers, dir, &buf); err != nil {
@@ -282,12 +290,17 @@ func fetchPlaylist(c *Client, playlistURL, quality string, workers int) ([]byte,
 // fetchPlaylistTo resolves a playlist URL (following a master playlist when
 // present) and streams the decrypted segments into dst in order.
 //
-// Segments are downloaded concurrently into segDir and only then concatenated,
-// so peak memory is O(workers * segment size) instead of O(stream size). Each
-// segment file is removed as soon as it has been copied, so peak disk usage
-// stays close to one copy of the stream.
+// Segments are downloaded concurrently into segDir and concatenated only once
+// all of them have arrived, so peak disk usage is one full copy of the stream
+// (peak memory stays O(workers * segment size) rather than O(stream size));
+// each segment file is deleted as soon as it has been copied out. The first
+// segment that fails cancels the rest, so a dead CDN reports an error after
+// roughly one segment's worth of retries instead of after the whole playlist.
 func fetchPlaylistTo(c *Client, playlistURL, quality string, workers int, segDir string, dst io.Writer) error {
-	raw, err := c.GetBytes(playlistURL)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	raw, err := c.GetBytesContext(ctx, playlistURL)
 	if err != nil {
 		return err
 	}
@@ -353,17 +366,23 @@ func fetchPlaylistTo(c *Client, playlistURL, quality string, workers int, segDir
 	var firstErr error
 	var wg sync.WaitGroup
 	var done atomic.Int64
+segments:
 	for i, seg := range segs {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break segments
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(i int, seg mediaSeg) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			data, err := fetchSegment(c, seg.url, keyData, deriveIV(key, seg.seq, mediaSeq))
+			data, err := fetchSegment(ctx, c, seg.url, keyData, deriveIV(key, seg.seq, mediaSeq))
 			if err != nil {
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = err
+					cancel() // abandon the segments that are still in flight
 				}
 				mu.Unlock()
 				return
@@ -373,6 +392,7 @@ func fetchPlaylistTo(c *Client, playlistURL, quality string, workers int, segDir
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = err
+					cancel()
 				}
 				mu.Unlock()
 				return
@@ -396,11 +416,11 @@ func fetchPlaylistTo(c *Client, playlistURL, quality string, workers int, segDir
 			return fmt.Errorf("open segment %d: %w", i+1, err)
 		}
 		_, err = io.CopyBuffer(dst, f, buf)
-		f.Close()
+		_ = f.Close() // read-only file: closing cannot lose data
 		if err != nil {
 			return fmt.Errorf("write segment %d: %w", i+1, err)
 		}
-		os.Remove(p)
+		_ = os.Remove(p) // best effort; the whole segDir goes at the end anyway
 	}
 	return nil
 }
@@ -464,7 +484,7 @@ func DownloadHLS(c *Client, playlistURL, quality, outPath string, workers int) e
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(segDir)
+	defer func() { _ = os.RemoveAll(segDir) }()
 
 	tsPath := outPath + ".part"
 	f, err := os.Create(tsPath)
@@ -476,7 +496,7 @@ func DownloadHLS(c *Client, playlistURL, quality, outPath string, workers int) e
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(tsPath)
+		_ = os.Remove(tsPath)
 		return err
 	}
 	if strings.HasSuffix(strings.ToLower(outPath), ".ts") {
