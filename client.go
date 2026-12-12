@@ -260,3 +260,30 @@ func (c *Client) applyHeaders(req *http.Request) {
 		req.Header.Set("Referer", c.referer)
 	}
 }
+
+// getWithCookie is Get with an explicit Cookie header, for site flows that
+// gate a fallback rendering behind a cookie a real browser would carry
+// (mork.ro's ?mf=1 render). Nothing is persisted between calls.
+func (c *Client) getWithCookie(u, cookie string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.applyHeaders(req)
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	resp, err := c.do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
+	}
+	body, err := readAllLimited(resp.Body, maxResponseBytes)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", u, err)
+	}
+	return body, nil
+}

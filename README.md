@@ -84,6 +84,10 @@ videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
 videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
 videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
 
+# mork.ro：签名链绑定浏览器会话，普通客户端直接 403；
+# 自动走站点的 ?mf=1 渲染换 R2 预签名地址（无需 -ex/-pass）
+videofetch -url https://mork.ro/AbCdE -list
+
 # 完整参数
 videofetch -url <页面URL> -proxy socks5://localhost:1140 \
            -pick 1-4 -quality best -workers 8 -timeout 60
@@ -173,6 +177,13 @@ videofetch -serve -addr 127.0.0.1:8080
 - 错误语义可靠：错密码回 **401** `{"error":"密碼錯誤，請再試一次"}`，不存在 lurl 那种"SUCCESS 但空页面"的歧义
 - `/media/` 的 302 在提取阶段就跟随一次拿到 R2 落地地址（`liurlResolveObject`），这样落盘扩展名是真实的 `.mov` 而不是默认 `.mp4`；顺带用这次响应的 `Content-Length` 填 `-list` 的大小——presigned GET 地址不能用 HEAD 探（SigV4 把方法签进去了）
 - 内容页解析不复用通用提取器：`/media/<code>?t=…` 没有媒体扩展名，通用规则会全部丢掉；`liurlMedia` 专抓 `<video>/<source>` 的 `/media/` 路径与带 `.m3u8/.mp4/.mov` 的引号内地址
+
+**mork.ro —— 签名链绑定页面会话，改走站点自带的 ?mf=1 渲染**（`mork.go`，自动生效，不需要 `-ex`）
+
+- 页面把媒体写成 `<source src="https://r2.mork.ro/media/private/<date>/<uuid>.mov?verify=<ts>-<hmac>" data-media-fallback data-media-idx="0" data-media-ttl="14212">`。这个 `verify` 链**绑定加载页面的那次浏览器会话**：不带 cookie/JS 的普通客户端实测 403（`data-media-ttl` 写着 4 小时也没用）
+- 站点自己的 JS 有兜底：带上 `mork_mf3=1` 重新渲染 `GET <page>?mf=1&mr=403&mw=<ms>`，页面就吐 **R2 预签名地址**（`https://<acct>.r2.cloudflarestorage.com/...&X-Amz-Signature=...`），不需要任何 cookie，Range 正常
+- 所以 `extractMork` 先抓普通页拿 `<source>` 顺序（按 `data-media-idx` 对齐），再用 `?mf=1` 渲染换签名链；渲染失败就退回页面里的 `verify` 链，不会因为这一步挂死
+- 唯一约束：`X-Amz-Expires=600`，签名 10 分钟。签名在请求开始时校验，下载本身可以超过 10 分钟；但如果下载失败要重试，就得重新跑一次（重新取签名）
 
 **这几家的媒体 CDN 都有防盗链**（`r2limit*.lurl.cc`、`mpr*.myppt.cc` 等），裸拉 403；`-ex` 流程下载时 Referer 会切成完整页面 URL，一般无需手工处理。myppt 页面在短时间内连续抓取时会回 403「存取已暫時受限」，隔几秒重试即可，不必急着上代理。
 

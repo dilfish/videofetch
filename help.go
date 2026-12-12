@@ -8,7 +8,7 @@ const helpText = `videofetch — 网页视频/图片抓取下载器
 给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi/flv/ts、HLS m3u8）
 和 <img> 图片附件并下载。支持 Range 断点续传（见“行为细节”）、HLS AES-128
 解密、防盗链 Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
-drrop.cc / liurl.cc 密码解锁。
+drrop.cc / liurl.cc 密码解锁、mork.ro 会话签名链自动转换。
 
 用法
   videofetch -url <页面URL> [flags]     # 提取并下载（默认下载全部行）

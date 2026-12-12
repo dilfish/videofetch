@@ -75,6 +75,14 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	// mork.ro: the page's verify URL is bound to the browser session that
+	// loaded it and 403s for a plain client, so re-extract through the
+	// site's own ?mf=1 render, which hands out a cookie-free presigned URL.
+	if isMorkURL(*pageURL) {
+		if m, merr := extractMork(c, *pageURL); merr == nil && len(m) > 0 {
+			streams = m
+		}
+	}
 	if len(streams) == 0 && *ex {
 		if isDrropURL(*pageURL) {
 			// drrop.cc pages carry no video URL in the HTML at all: the
