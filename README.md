@@ -76,11 +76,13 @@ videofetch -url <页面URL> -referer https://example.com/ -ua "Mozilla/5.0 ..."
 videofetch -url <页面URL> -pick 1,3 -quality h264
 
 # 站点解锁：页面初始抓不到流时走站点解锁流程
-# （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频）
+# （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频、
+#   liurl.cc 的 LiURL 密码门）
 videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
 videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
 videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
 videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
+videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
 
 # 完整参数
 videofetch -url <页面URL> -proxy socks5://localhost:1140 \
@@ -103,8 +105,8 @@ videofetch -url <页面URL> -proxy socks5://localhost:1140 \
 | `-workers` | 8 | HLS 分片并发数 |
 | `-timeout` | 60 | HTTP 响应头超时（秒）；同时作为响应体读取的空闲超时，超过该时长没有新数据会中止 |
 | `-images` | false | 同时提取 `<img>` 图片附件：在 `-list` 里以 kind `image` 显示，按直链下载；懒加载属性（`data-src`/`ess-data`/`file` 等）优先于 `src`，同域图片（logo/头像/表情）自动跳过；`canvas_img('<url>')` 画到 `<canvas>` 的附件（lurl.cc 照片页）同样提取，记为 label `canvas` 且不做同域过滤；单张失败只跳过不中断。`-pick` 行号同样适用 |
-| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效）。无锁页面自动退回普通提取，默认行为不变 |
-| `-pass` | 无 | `-ex` 站点解锁用的密码；这套 ppt 系密码门对错误密码也可能回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password |
+| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效；liurl.cc：POST /api/unlock/<code> 换带 token 的内容页再解析 /media/ 的 302 落地地址，token 1 小时有效）。无锁页面自动退回普通提取，默认行为不变 |
+| `-pass` | 无 | `-ex` 站点解锁用的密码；这套 ppt 系密码门对错误密码也可能回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password；liurl 错误密码回 401 `密碼錯誤，請再試一次` |
 
 ## 局域网视频服务
 
@@ -136,9 +138,9 @@ videofetch -serve -addr 127.0.0.1:8080
 - **被墙域名**：加 `-proxy socks5://...`，代理端解析 DNS 避免污染。
 - **不支持的**：DRM（Widevine / FairPlay）、`SAMPLE-AES` 加密、`BYTERANGE` 分片（少见，遇到会明确报错而不是产出坏文件）。
 
-## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc）
+## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc / liurl.cc）
 
-这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go`）：
+这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go` / `liurl.go`）：
 
 **lurl.cc / lurlcdn.cc / myppt.cc —— 同一套页面密码门 + 反爬哈希**
 
@@ -162,6 +164,15 @@ videofetch -serve -addr 127.0.0.1:8080
 - token 特性：**5 分钟有效、不绑定 cookie**，所以解锁后直接走普通直链下载（含续传）；下载超过 5 分钟且需要重试时要重新走一次解锁
 - 错误语义可靠：错密码明确返回 `wrong_password`（和 lurl 相反）
 - 没带 `-pass` 时会明确报错提示补上，而不是产出空文件
+
+**liurl.cc —— 另一家（LiURL），JSON 解锁 + token 签名，和 ppt 系无关**
+
+- 域名长得像 lurl.cc 但完全是另一套站点，`isLiurlURL` 只认 `liurl.cc` 及其子域，不走 `parseLurlGate`
+- 流程：`GET /<code>`（密码页，内联 JS `const CODE = "<code>"` / `REQUIRE_PASSWORD`）→ `POST /api/unlock/<code> {"password": …}` → `{"ok":true,"redirect_url":"/v/<code>?t=<token>"}` → 内容页 `<video src="/media/<code>?t=<token>">` → `GET /media/…` **302 到 Cloudflare R2 的 presigned 对象**（`.mov`/`.mp4`/`.jpeg`）
+- **token 是唯一凭据**：不绑 cookie、不校验 Referer、1 小时有效；`/v/<code>` 没有有效 `t` 会 302 回密码页，`/media/` 过期回 403
+- 错误语义可靠：错密码回 **401** `{"error":"密碼錯誤，請再試一次"}`，不存在 lurl 那种"SUCCESS 但空页面"的歧义
+- `/media/` 的 302 在提取阶段就跟随一次拿到 R2 落地地址（`liurlResolveObject`），这样落盘扩展名是真实的 `.mov` 而不是默认 `.mp4`；顺带用这次响应的 `Content-Length` 填 `-list` 的大小——presigned GET 地址不能用 HEAD 探（SigV4 把方法签进去了）
+- 内容页解析不复用通用提取器：`/media/<code>?t=…` 没有媒体扩展名，通用规则会全部丢掉；`liurlMedia` 专抓 `<video>/<source>` 的 `/media/` 路径与带 `.m3u8/.mp4/.mov` 的引号内地址
 
 **这几家的媒体 CDN 都有防盗链**（`r2limit*.lurl.cc`、`mpr*.myppt.cc` 等），裸拉 403；`-ex` 流程下载时 Referer 会切成完整页面 URL，一般无需手工处理。myppt 页面在短时间内连续抓取时会回 403「存取已暫時受限」，隔几秒重试即可，不必急着上代理。
 

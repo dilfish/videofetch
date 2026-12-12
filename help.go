@@ -8,7 +8,7 @@ const helpText = `videofetch — 网页视频/图片抓取下载器
 给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi/flv/ts、HLS m3u8）
 和 <img> 图片附件并下载。支持 Range 断点续传（见“行为细节”）、HLS AES-128
 解密、防盗链 Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
-drrop.cc 密码解锁。
+drrop.cc / liurl.cc 密码解锁。
 
 用法
   videofetch -url <页面URL> [flags]     # 提取并下载（默认下载全部行）
@@ -35,6 +35,7 @@ drrop.cc 密码解锁。
   videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113      # 密码解锁
   videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113   # 同一套密码门
   videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
+  videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211     # LiURL 密码门
 
 输出命名
   每次运行生成一个 5 位随机小写前缀，文件为 <前缀>.<行号>.<扩展名>，
@@ -59,8 +60,8 @@ drrop.cc 密码解锁。
               注意：-pick 引用图片行时，本次运行必须带 -images，
               否则图片行根本不会被提取，行号会越界
   -ex         常规提取不到流时，尝试站点解锁流程（当前支持 lurl.cc /
-              lurlcdn.cc / myppt.cc 的密码门、drrop.cc 密码视频）。页面本来
-              就没锁时自动退回普通提取，默认行为不变
+              lurlcdn.cc / myppt.cc 的密码门、drrop.cc 与 liurl.cc 密码视频）。
+              页面本来就没锁时自动退回普通提取，默认行为不变
   -pass       -ex 解锁流程用的密码。
               lurl.cc / lurlcdn.cc / myppt.cc 属同一套密码门：页内 JS 的
               pp_a 反爬哈希在本地复算 → POST session.php（跟随重定向到真正
@@ -73,6 +74,10 @@ drrop.cc 密码解锁。
               drrop.cc: POST /api/verify-password 换签名流地址（token 5
               分钟有效、支持 Range、不绑 cookie）；错密码直接报
               wrong_password
+              liurl.cc: POST /api/unlock/<code> 换带 token 的内容页
+              （/v/<code>?t=…），再解析 /media/<code>?t=… 的 302 落地地址。
+              token 1 小时有效、不绑 cookie 也不校验 Referer；错密码回 401
+              并带上站点原文（密碼錯誤，請再試一次）
   -proxy      http://host:port 或 socks5://host:port；socks5h 同义（DNS 在
               代理端解析，可避开本地 DNS 污染）
   -referer    防盗链 Referer，默认页面自身 origin

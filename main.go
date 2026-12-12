@@ -86,6 +86,14 @@ func main() {
 			if err != nil {
 				fatal(err)
 			}
+		} else if isLiurlURL(*pageURL) {
+			// liurl.cc is not the ppt family: its gate is a JSON
+			// /api/unlock endpoint that answers with a token-signed
+			// content page, and a wrong password is a real 401.
+			streams, err = extractLiurl(c, *pageURL, *pass)
+			if err != nil {
+				fatal(err)
+			}
 		} else {
 			gated, err := c.unlockLurl(*pageURL, *pass)
 			if err != nil {
@@ -346,6 +354,9 @@ func streamInfo(c *Client, s Stream, quality string) string {
 			res = " " + info.Resolution
 		}
 		return dur + seg + res
+	}
+	if s.Size > 0 {
+		return fmt.Sprintf("%.1f MB", float64(s.Size)/1e6)
 	}
 	if size := directSize(c, s.URL); size >= 0 {
 		return fmt.Sprintf("%.1f MB", float64(size)/1e6)

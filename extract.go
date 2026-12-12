@@ -16,6 +16,7 @@ type Stream struct {
 	Kind  string // "hls" (m3u8) or "direct" (mp4/webm/...)
 	Label string // where it came from, e.g. "h264", "h265", "og:video"
 	Group string // player instance the stream came from ("" = standalone)
+	Size  int64  // bytes, when the size was measured during extraction (0 = unknown)
 }
 
 var mediaExtRe = regexp.MustCompile(`(?i)\.(mp4|m3u8|flv|webm|mov|avi|ts)(\?|#|$)`)
