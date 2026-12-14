@@ -13,8 +13,8 @@
 //	proxywrapper -stop
 //
 // The core binary is taken from -core, else ~/.proxywrapper/bin/sing-box,
-// else PATH; if missing it is downloaded from the official SagerNet/sing-box
-// GitHub release for this GOOS/GOARCH.
+// else PATH. When -bootstrap is set and no core is found, it is downloaded
+// from the official SagerNet/sing-box GitHub release for this GOOS/GOARCH.
 package main
 
 import (
@@ -821,7 +821,7 @@ func main() {
 		list    = flag.Bool("list", false, "list parsed nodes and exit")
 		stop    = flag.Bool("stop", false, "stop the running core")
 		status  = flag.Bool("status", false, "show the running core's state and live health")
-		keepLog = flag.Bool("log", false, "print the core log path and keep the core attached to this tty (foreground)")
+		keepLog = flag.Bool("log", false, "print core output to this tty while proxywrapper starts and health-checks it")
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "proxywrapper: subscription -> local socks5 proxy for videofetch\n\n")

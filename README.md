@@ -10,7 +10,7 @@
 - JS 写入的 percent 编码 source 解码：`document.write(strencode2("%3C…"))` 这类页面（91porn 等）解码出真实播放地址，标签 `strencode`；HTML 注释里的占位/废弃媒体 URL 不再被 raw 扫描误收
 - HTTP / SOCKS5 代理（socks5h 由代理端解析 DNS，避免本地 DNS 污染）
 - 自定义 Referer / User-Agent（防盗链）
-- 系统有 ffmpeg 时自动把 TS 分片转封装为 mp4，否则保留原始 TS
+- 系统有 ffmpeg 时自动把 HLS 原始容器转封装为 mp4，否则保留拼接后的 MPEG-TS 或 fragmented MP4
 - `-list` 展示每条流的时长 / 分片数 / 分辨率 / 文件大小，便于区分正片与广告、预览等短内容
 
 ## proxywrapper（订阅代理启动器）
@@ -18,25 +18,24 @@
 订阅 → 本地 socks5 的独立工具。videofetch 自身不解析订阅、不实现代理协议——需要代理时，用这个同仓库的配套工具把代理拉起来，再把地址交给 videofetch 的 `-proxy`：
 
 ```sh
-go build -o proxywrapper ./proxywrapper
-go build -o videofetch .
+go build -o proxywrapper/proxywrapper ./proxywrapper
+go build -o ./videofetch .
 
 # 列出订阅里的节点（自动解析 base64/明文分享链接，跳过无效占位）
-proxywrapper -list -sub <订阅URL>
+./proxywrapper/proxywrapper -list -sub <订阅URL>
 
 # 选节点、下载 sing-box 核心（首次 -bootstrap）、起本地 socks5、健康检查
-proxywrapper -sub <订阅URL> -pick 5 -port 7891 -bootstrap
-#   → videofetch -proxy socks5://127.0.0.1:7891 ...
+./proxywrapper/proxywrapper -sub <订阅URL> -pick 5 -port 7891 -bootstrap
+#   → ./videofetch -proxy socks5://127.0.0.1:7891 ...
 
-proxywrapper -stop        # 按 state.json 停掉核心
-proxywrapper -status      # 当前运行状态 + 健康检查 + 出口 IP 归属地
+./proxywrapper/proxywrapper -stop        # 按 state.json 停掉核心
+./proxywrapper/proxywrapper -status      # 当前运行状态 + 健康检查 + 出口 IP 归属地
 ```
 
 一条链跑完（起代理 + 走代理下载）：
 
 ```sh
-proxywrapper -sub <订阅URL> -pick 5 -port 7891 -bootstrap && \
-videofetch -proxy socks5://127.0.0.1:7891 -url <页面URL> -list
+./proxywrapper/proxywrapper -sub <订阅URL> -pick 5 -port 7891 -bootstrap && ./videofetch -proxy socks5://127.0.0.1:7891 -url <页面URL> -list
 ```
 
 - 支持协议：vless（含 vision flow/tls/ws）、trojan、shadowsocks、vmess（tcp/ws）；不支持的分片传输类型会跳过该节点
@@ -47,53 +46,54 @@ videofetch -proxy socks5://127.0.0.1:7891 -url <页面URL> -list
 
 ```sh
 cd videofetch
-go build -o videofetch .
+go build -o ./videofetch .
 ```
+
+以下示例默认使用仓库根目录中刚构建的 `./videofetch`。macOS 和 Linux 是主要支持平台；Windows 是二级支持平台，目前不纳入 CI 保证，`proxywrapper` 仍依赖 Unix 进程接口。
 
 ## 用法
 
 ```sh
 # 列出页面里发现的所有视频流（类型 / 来源 / 时长 / 分片数 / 大小）
 # 行号从 1 开始，一个播放器一行；同一播放器有 h264 + h265 两路时只显示 h265（体积更小）
-videofetch -url <页面URL> -list
+./videofetch -url <页面URL> -list
 
 # 下载全部（-list 显示的所有流，每播放器一路，默认 h265 变体；输出到当前目录，随机命名）
-videofetch -url <页面URL>
+./videofetch -url <页面URL>
 
 # 只下载第 1 和第 3 行（对应 -list 的行号，1-based）
-videofetch -url <页面URL> -pick 1,3
+./videofetch -url <页面URL> -pick 1,3
 
 # 下载第 1 到第 4 行（范围写法）
-videofetch -url <页面URL> -pick 1-4
+./videofetch -url <页面URL> -pick 1-4
 
 # 指定代理（被墙站点必须用 socks5h 让代理端解析 DNS）
-videofetch -url <页面URL> -proxy socks5://localhost:1140
+./videofetch -url <页面URL> -proxy socks5://localhost:1140
 
 # 防盗链：指定 Referer 与 UA
-videofetch -url <页面URL> -referer https://example.com/ -ua "Mozilla/5.0 ..."
+./videofetch -url <页面URL> -referer https://example.com/ -ua "Mozilla/5.0 ..."
 
 # -pick 选的是播放器，-quality 选编码：明确要所选播放器的 h264 变体
-videofetch -url <页面URL> -pick 1,3 -quality h264
+./videofetch -url <页面URL> -pick 1,3 -quality h264
 
 # 站点解锁：页面初始抓不到流时走站点解锁流程
 # （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频、
 #   liurl.cc 的 LiURL 密码门）
-videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
-videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
-videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
-videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
-videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
+./videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
+./videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
+./videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
+./videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
+./videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
 
 # mork.ro：签名链绑定浏览器会话，普通客户端直接 403；
 # 自动走站点的 ?mf=1 渲染换 R2 预签名地址（无需 -ex/-pass）
-videofetch -url https://mork.ro/AbCdE -list
+./videofetch -url https://mork.ro/AbCdE -list
 
 # 完整参数
-videofetch -url <页面URL> -proxy socks5://localhost:1140 \
-           -pick 1-4 -quality best -workers 8 -timeout 60
+./videofetch -url <页面URL> -proxy socks5://localhost:1140 -pick 1-4 -quality best -workers 8 -timeout 60
 ```
 
-输出命名：每次运行生成一个 5 位随机小写字母前缀，所有文件为 `<前缀>.<行号>.mp4`（如 `abcde.1.mp4`、`abcde.3.mp4`，行号对应 `-list` 的行号，一一对应）。文件生成在当前目录。
+输出命名：每次运行生成一个 5 位随机小写字母前缀，文件名为 `<前缀>.<行号>.<扩展名>`（如 `abcde.1.mp4`、`abcde.3.mov`，行号对应 `-list` 的行号，一一对应）。直链和图片尽量保留 URL 中的扩展名（图片 `.jpeg` 归一为 `.jpg`），HLS 使用 `.mp4`，无法判断时也默认 `.mp4`。文件生成在当前目录。
 
 参数说明：
 
@@ -118,13 +118,13 @@ videofetch -url <页面URL> -proxy socks5://localhost:1140 \
 
 ```sh
 # 默认监听所有网卡（:8080），启动后日志会打印局域网可用的地址
-videofetch -serve
+./videofetch -serve
 
 # 指定端口和视频目录
-videofetch -serve -addr :9000 -dir ~/Downloads
+./videofetch -serve -addr :9000 -dir ~/Downloads
 
 # 只允许本机访问（不要暴露到局域网）
-videofetch -serve -addr 127.0.0.1:8080
+./videofetch -serve -addr 127.0.0.1:8080
 ```
 
 启动日志里 `局域网访问: http://192.168.x.x:8080` 那几行就是给其他设备用的地址（优先列出私有网段 IPv4）。注意：能访问该地址的同网段设备也可以删除视频；公共 Wi-Fi 下建议用 `-addr 127.0.0.1:8080` 限制访问。如果局域网设备仍连不上，先检查 macOS 防火墙/本地网络权限是否放行 `videofetch`。

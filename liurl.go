@@ -177,7 +177,7 @@ func liurlResolveObject(c *Client, mediaURL string) (string, int64) {
 	if err != nil {
 		return mediaURL, 0
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // body is intentionally unread; no close error can be acted on
 	if resp.Request == nil || resp.Request.URL == nil {
 		return mediaURL, 0
 	}
