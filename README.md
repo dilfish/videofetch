@@ -78,12 +78,13 @@ go build -o ./videofetch .
 
 # 站点解锁：页面初始抓不到流时走站点解锁流程
 # （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频、
-#   liurl.cc 的 LiURL 密码门）
+#   liurl.cc 的 LiURL 密码门、urlo.cc 年龄门）
 ./videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
 ./videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
 ./videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
 ./videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
 ./videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
+./videofetch -url https://urlo.cc/kQIFpKG -list -ex -images
 
 # mork.ro：签名链绑定浏览器会话，普通客户端直接 403；
 # 自动走站点的 ?mf=1 渲染换 R2 预签名地址（无需 -ex/-pass）
@@ -109,7 +110,7 @@ go build -o ./videofetch .
 | `-workers` | 8 | HLS 分片并发数 |
 | `-timeout` | 60 | HTTP 响应头超时（秒）；同时作为响应体读取的空闲超时，超过该时长没有新数据会中止 |
 | `-images` | false | 同时提取 `<img>` 图片附件：在 `-list` 里以 kind `image` 显示，按直链下载；懒加载属性（`data-src`/`ess-data`/`file` 等）优先于 `src`，同域图片（logo/头像/表情）自动跳过；`canvas_img('<url>')` 画到 `<canvas>` 的附件（lurl.cc 照片页）同样提取，记为 label `canvas` 且不做同域过滤；单张失败只跳过不中断。`-pick` 行号同样适用 |
-| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效；liurl.cc：POST /api/unlock/<code> 换带 token 的内容页再解析 /media/ 的 302 落地地址，token 1 小时有效）。无锁页面自动退回普通提取，默认行为不变 |
+| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效；liurl.cc：POST /api/unlock/<code> 换带 token 的内容页再解析 /media/ 的 302 落地地址，token 1 小时有效；urlo.cc 年龄门：POST /api/age-gate 拿 urlo_age_ok/urlo_ad_seq cookie 后重抓内容页，媒体在 media.urlo.cc 裸链直下）。无锁页面自动退回普通提取，默认行为不变 |
 | `-pass` | 无 | `-ex` 站点解锁用的密码；这套 ppt 系密码门对错误密码也可能回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password；liurl 错误密码回 401 `密碼錯誤，請再試一次` |
 
 ## 局域网视频服务
@@ -142,9 +143,9 @@ go build -o ./videofetch .
 - **被墙域名**：加 `-proxy socks5://...`，代理端解析 DNS 避免污染。
 - **不支持的**：DRM（Widevine / FairPlay）、`SAMPLE-AES` 加密、`BYTERANGE` 分片（少见，遇到会明确报错而不是产出坏文件）。
 
-## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc / liurl.cc）
+## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc / liurl.cc / urlo.cc）
 
-这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go` / `liurl.go`）：
+这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go` / `liurl.go` / `urlo.go`）：
 
 **lurl.cc / lurlcdn.cc / myppt.cc —— 同一套页面密码门 + 反爬哈希**
 
@@ -177,6 +178,14 @@ go build -o ./videofetch .
 - 错误语义可靠：错密码回 **401** `{"error":"密碼錯誤，請再試一次"}`，不存在 lurl 那种"SUCCESS 但空页面"的歧义
 - `/media/` 的 302 在提取阶段就跟随一次拿到 R2 落地地址（`liurlResolveObject`），这样落盘扩展名是真实的 `.mov` 而不是默认 `.mp4`；顺带用这次响应的 `Content-Length` 填 `-list` 的大小——presigned GET 地址不能用 HEAD 探（SigV4 把方法签进去了）
 - 内容页解析不复用通用提取器：`/media/<code>?t=…` 没有媒体扩展名，通用规则会全部丢掉；`liurlMedia` 专抓 `<video>/<source>` 的 `/media/` 路径与带 `.m3u8/.mp4/.mov` 的引号内地址
+
+**urlo.cc —— 年龄 + 广告门，cookie 解锁后媒体裸链直下**（`urlo.go`）
+
+- 页面是服务端渲染的年龄门：初始 HTML 只有 `<form method="post" action="/api/age-gate"><input name="next" value="/<code>">`，没有任何媒体标签，所以通用提取必然拿不到流
+- 解锁就是页面自己 JS 发的那个请求：`POST /api/age-gate`，表单 `next=/<code>&opened=1&ajax=1`，并且要带 `Origin` / `X-Requested-With: XMLHttpRequest` / 页面 Referer；少了这些头服务端照样回 `{"ok":true}` 并给 `urlo_age_ok=1`，但不发 `urlo_ad_seq=1.<ts>.<hex>`，重抓还是年龄门
+- 带齐两个 cookie 重抓页面就出现 `<video src="https://media.urlo.cc/m/<YYYYMM>/<随机串>.mov">`（图片页是若干 `<img src="https://media.urlo.cc/...jpg">`）
+- 媒体在 `media.urlo.cc`，不校验 cookie 也不校验 Referer，拿到 URL 就是普通直链；图片页本身没有视频，`extractUrlo` 对纯图集返回空结果不算失败，交给 `-images` 那一轮用同一个 cookie jar 读图
+- 短码取自门页隐藏字段 `next` 的值，缺了退回 path 第一段；`media.urlo.cc` 不算页面域名（`isUrloURL` 排除）
 
 **mork.ro —— 签名链绑定页面会话，改走站点自带的 ?mf=1 渲染**（`mork.go`，自动生效，不需要 `-ex`）
 
