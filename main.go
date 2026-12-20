@@ -28,7 +28,7 @@ func main() {
 		quality = flag.String("quality", "best", "stream preference: best / lowest (master playlist bandwidth), h264 / h265 (dual-encoding players)")
 		images  = flag.Bool("images", false, "also extract image attachments (<img> off-host urls); shown as kind image rows and downloaded as-is")
 		timeout = flag.Int("timeout", 60, "HTTP response-header timeout in seconds; also bounds how long a body read may stall")
-		ex      = flag.Bool("ex", false, "when no stream is found, retry via the site's unlock flow (lurl.cc / liurl.cc / drrop.cc password gates, urlo.cc age gate; combine with -pass for password sites)")
+		ex      = flag.Bool("ex", false, "when no stream is found, retry via the site's unlock flow (lurl.cc / liurl.cc / drrop.cc password gates, load.tw age+password gate, urlo.cc age gate; combine with -pass for password sites)")
 		pass    = flag.String("pass", "", "password for -ex unlock flows")
 		serve   = flag.Bool("serve", false, "run the video management HTTP server instead of downloading")
 		addr    = flag.String("addr", ":8080", "server listen address; defaults to all interfaces so LAN devices can reach it (use 127.0.0.1:8080 to restrict to this machine)")
@@ -83,6 +83,18 @@ func main() {
 			streams = m
 		}
 	}
+	// load.tw: share links sit behind an 18+ confirmation and (when
+	// protected) a password form, both plain POSTs with a session cookie.
+	// The content page exposes its files in a media-stack container; the
+	// generic extractor would also sweep in the house-ad banner, so the
+	// dedicated extractor returns the content files only.
+	if isLoadtwURL(*pageURL) && *ex {
+		lt, lerr := extractLoadtw(c, *pageURL, *pass, *images)
+		if lerr != nil {
+			fatal(lerr)
+		}
+		streams = lt
+	}
 	if len(streams) == 0 && *ex {
 		if isDrropURL(*pageURL) {
 			// drrop.cc pages carry no video URL in the HTML at all: the
@@ -136,7 +148,9 @@ func main() {
 			}
 		}
 	}
-	if *images {
+	if *images && !isLoadtwURL(*pageURL) {
+		// load.tw's extractor already returns the media-stack images; the
+		// generic pass would duplicate them and add the house-ad banner.
 		imgs, ierr := c.extractImages(*pageURL)
 		if ierr == nil {
 			streams = append(streams, imgs...)

@@ -8,7 +8,7 @@ const helpText = `videofetch — 网页视频/图片抓取下载器
 给一个网页 URL，自动提取页面里的视频流（直链 mp4/webm/mov/avi/flv/ts、HLS m3u8）
 和 <img> 图片附件并下载。支持 Range 断点续传（见“行为细节”）、HLS AES-128
 解密、防盗链 Referer/UA、HTTP/SOCKS5 代理，以及 lurl.cc / lurlcdn.cc / myppt.cc /
-drrop.cc / liurl.cc 密码解锁、urlo.cc 年龄门、mork.ro 会话签名链自动转换。
+drrop.cc / liurl.cc 密码解锁、load.tw 年龄+密码门、urlo.cc 年龄门、mork.ro 会话签名链自动转换。
 
 用法
   videofetch -url <页面URL> [flags]     # 提取并下载（默认下载全部行）
@@ -37,6 +37,7 @@ drrop.cc / liurl.cc 密码解锁、urlo.cc 年龄门、mork.ro 会话签名链�
   videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
   videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211     # LiURL 密码门
   videofetch -url https://urlo.cc/kQIFpKG -list -ex -images       # urlo.cc 年龄门
+  videofetch -url https://load.tw/kcz9IR -list -ex -pass 1219 -images  # load.tw 年龄+密码门
 
 输出命名
   每次运行生成一个 5 位随机小写前缀，文件为 <前缀>.<行号>.<扩展名>，
@@ -62,7 +63,8 @@ drrop.cc / liurl.cc 密码解锁、urlo.cc 年龄门、mork.ro 会话签名链�
               否则图片行根本不会被提取，行号会越界
   -ex         常规提取不到流时，尝试站点解锁流程（当前支持 lurl.cc /
               lurlcdn.cc / myppt.cc 的密码门、drrop.cc 与 liurl.cc 密码视频、
-              urlo.cc 年龄+广告门）。页面本来就没锁时自动退回普通提取
+              load.tw 年龄+密码门、urlo.cc 年龄+广告门）。页面本来就没锁时
+              自动退回普通提取
   -pass       -ex 解锁流程用的密码。
               lurl.cc / lurlcdn.cc / myppt.cc 属同一套密码门：页内 JS 的
               pp_a 反爬哈希在本地复算 → POST session.php（跟随重定向到真正
@@ -82,6 +84,11 @@ drrop.cc / liurl.cc 密码解锁、urlo.cc 年龄门、mork.ro 会话签名链�
               urlo.cc: 页面受年龄+广告门保护（无需密码），POST /api/age-gate
               拿 urlo_age_ok/urlo_ad_seq cookie 后重抓内容页；媒体在
               media.urlo.cc，裸链直接可下
+              load.tw: 短链先过 18 岁确认表单（POST _csrf + _confirm_adult=1），
+              有密码保护的再过密码表单（POST _csrf + password，同一 URL，
+              session cookie 走 jar）；内容页只取 media-stack 容器里的
+              <img>/<video>（storep.load.tw 裸链），不扫页面其他图片。
+              错密码时页面仍停在密码表单，直接报 wrong password
   -proxy      http://host:port 或 socks5://host:port；socks5h 同义（DNS 在
               代理端解析，可避开本地 DNS 污染）
   -referer    防盗链 Referer，默认页面自身 origin
