@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"path"
 	"regexp"
@@ -211,11 +210,9 @@ func (c *Client) unlockLurl(pageURL, password string) (gated bool, err error) {
 		return false, nil
 	}
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+	if err := c.newSession(); err != nil {
 		return false, err
 	}
-	c.http.Jar = jar
 
 	body, finalURL, err := c.GetBytesFinal(pageURL)
 	if err != nil {
@@ -250,19 +247,13 @@ func (c *Client) unlockLurl(pageURL, password string) (gated bool, err error) {
 
 	origin := finalURL.Scheme + "://" + finalURL.Host
 	sessionURL := origin + "/session.php"
-	req, err := http.NewRequest(http.MethodPost, sessionURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return true, err
-	}
-	c.applyHeaders(req)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("Referer", finalURL.String())
-	resp, err := c.do(req)
+	status, data, err := c.postForm(sessionURL, form, map[string]string{
+		"X-Requested-With": "XMLHttpRequest",
+		"Referer":          finalURL.String(),
+	})
 	if err != nil {
 		return true, fmt.Errorf("unlock POST: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 	var out struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
@@ -270,8 +261,8 @@ func (c *Client) unlockLurl(pageURL, password string) (gated bool, err error) {
 		Unlocked int    `json:"unlocked"`
 		HTML     string `json:"html"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return true, fmt.Errorf("unlock: unexpected response (HTTP %s)", resp.Status)
+	if err := json.Unmarshal(data, &out); err != nil {
+		return true, fmt.Errorf("unlock: unexpected response (HTTP %d %s)", status, http.StatusText(status))
 	}
 	if out.Type != "SUCCESS" || out.Wrong == 1 {
 		if out.Text == "" {

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -171,6 +173,44 @@ func (c *Client) PostJSON(u string, body []byte, into interface{}) error {
 	if err := json.Unmarshal(data, into); err != nil {
 		return fmt.Errorf("POST %s: %s: %w", u, resp.Status, err)
 	}
+	return nil
+}
+
+// postForm sends an application/x-www-form-urlencoded POST with the client's
+// default headers plus extras (Referer, Origin, X-Requested-With, Accept).
+// It returns the HTTP status and full (bounded) body; non-2xx bodies are
+// returned too because these gates put their error text in the JSON body.
+func (c *Client) postForm(u string, form url.Values, headers map[string]string) (int, []byte, error) {
+	req, err := http.NewRequest(http.MethodPost, u, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, nil, err
+	}
+	c.applyHeaders(req)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := readAllLimited(resp.Body, maxResponseBytes)
+	if err != nil {
+		return resp.StatusCode, nil, fmt.Errorf("POST %s: %w", u, err)
+	}
+	return resp.StatusCode, data, nil
+}
+
+// newSession attaches a fresh cookie jar to the client. A site's unlock POST
+// writes its session cookies there, and the follow-up page fetch and media
+// download reuse them.
+func (c *Client) newSession() error {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return err
+	}
+	c.http.Jar = jar
 	return nil
 }
 

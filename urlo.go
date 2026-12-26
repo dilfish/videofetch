@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -37,8 +36,6 @@ var urloHostSuffix = "urlo.cc"
 
 var (
 	urloGateFormRe = regexp.MustCompile(`(?is)<form\b[^>]*action\s*=\s*"[^"]*api/age-gate[^"]*"[^>]*>(.*?)</form>`)
-	urloTagSrcRe   = regexp.MustCompile(`(?is)<(video|source|img)\b[^>]*?\bsrc\s*=\s*"([^"]+)"`)
-	urloTagSrcAlt  = regexp.MustCompile(`(?is)<(video|source|img)\b[^>]*?\bsrc\s*=\s*'([^']+)'`)
 )
 
 // isUrloURL reports whether raw is a urlo.cc page. The media host
@@ -116,10 +113,8 @@ func urloMedia(pageURL string, body []byte) []Stream {
 		seen[abs] = true
 		streams = append(streams, Stream{URL: abs, Kind: kindOf(abs), Label: "urlo"})
 	}
-	for _, re := range []*regexp.Regexp{urloTagSrcRe, urloTagSrcAlt} {
-		for _, m := range re.FindAllSubmatch(body, -1) {
-			add(string(m[1]), string(m[2]))
-		}
+	for _, t := range mediaTags(body) {
+		add(t.tag, t.src)
 	}
 	return streams
 }
@@ -133,33 +128,23 @@ func (c *Client) urloPassGate(final *url.URL, code string) error {
 		"opened": {"1"},
 		"ajax":   {"1"},
 	}
-	req, err := http.NewRequest(http.MethodPost, origin+"/api/age-gate", strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	c.applyHeaders(req)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", origin)
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Referer", final.String())
-	resp, err := c.do(req)
+	status, data, err := c.postForm(origin+"/api/age-gate", form, map[string]string{
+		"Origin":           origin,
+		"X-Requested-With": "XMLHttpRequest",
+		"Accept":           "*/*",
+		"Referer":          final.String(),
+	})
 	if err != nil {
 		return fmt.Errorf("urlo age-gate POST: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }() // body is read below; close error cannot be acted on
-	data, err := readAllLimited(resp.Body, maxResponseBytes)
-	if err != nil {
-		return fmt.Errorf("urlo age-gate POST: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("urlo age-gate POST: %s", resp.Status)
+	if status != http.StatusOK {
+		return fmt.Errorf("urlo age-gate POST: %d %s", status, http.StatusText(status))
 	}
 	var out struct {
 		OK bool `json:"ok"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return fmt.Errorf("urlo age-gate: unexpected reply (HTTP %s)", resp.Status)
+		return fmt.Errorf("urlo age-gate: unexpected reply (HTTP %d)", status)
 	}
 	if !out.OK {
 		return fmt.Errorf("urlo age-gate rejected the unlock")
@@ -173,11 +158,9 @@ func (c *Client) urloPassGate(final *url.URL, code string) error {
 // pictures through the cookie jar this unlock left on the client. A page that
 // already serves media is read directly without posting the gate.
 func extractUrlo(c *Client, pageURL string) ([]Stream, error) {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+	if err := c.newSession(); err != nil {
 		return nil, err
 	}
-	c.http.Jar = jar
 
 	body, final, err := c.GetBytesFinal(pageURL)
 	if err != nil {

@@ -16,6 +16,34 @@ import (
 
 const defaultUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
+// siteUnlocker is one non-ppt site's password/age gate flow. The ppt family
+// (lurl.cc / lurlcdn.cc / myppt.cc) shares a separate session-based flow
+// (unlockLurl) and runs as the fallback when no entry matches.
+type siteUnlocker struct {
+	match   func(string) bool
+	extract func(*Client, string, string) ([]Stream, error)
+}
+
+// siteUnlockers lists the dedicated unlock flows tried when generic
+// extraction finds nothing. Adding a supported host is one entry here plus
+// its extract function.
+var siteUnlockers = []siteUnlocker{
+	// drrop.cc: no media URL in the HTML; POST /api/verify-password returns
+	// a signed stream URL.
+	{isDrropURL, extractDrrop},
+	// urlo.cc: age/ad gate answered by POST /api/age-gate, then re-fetch
+	// with the resulting cookies.
+	{isUrloURL, func(c *Client, pageURL, _ string) ([]Stream, error) {
+		return extractUrlo(c, pageURL)
+	}},
+	// twgo.cc / twgocdn.cc: /unlock.php JSON returns a token-signed viewer
+	// URL on twgocdn.cc.
+	{isTwgoURL, extractTwgo},
+	// liurl.cc: /api/unlock returns a token-signed content page; a wrong
+	// password is a real 401.
+	{isLiurlURL, extractLiurl},
+}
+
 func main() {
 	var (
 		pageURL = flag.String("url", "", "page URL to fetch")
@@ -96,41 +124,22 @@ func main() {
 		streams = lt
 	}
 	if len(streams) == 0 && *ex {
-		if isDrropURL(*pageURL) {
-			// drrop.cc pages carry no video URL in the HTML at all: the
-			// unlock is a JSON API call that returns a signed stream URL.
-			if *pass == "" {
-				fatal(fmt.Errorf("drrop page needs a password: pass it with -pass"))
+		handled := false
+		for _, site := range siteUnlockers {
+			if !site.match(*pageURL) {
+				continue
 			}
-			streams, err = extractDrrop(c, *pageURL, *pass)
+			streams, err = site.extract(c, *pageURL, *pass)
 			if err != nil {
 				fatal(err)
 			}
-		} else if isUrloURL(*pageURL) {
-			// urlo.cc is not the ppt family: its gate is a server-side
-			// age/ad confirmation answered by POSTing /api/age-gate and
-			// re-fetching the page with the resulting cookies.
-			streams, err = extractUrlo(c, *pageURL)
-			if err != nil {
-				fatal(err)
-			}
-		} else if isTwgoURL(*pageURL) {
-			// twgo.cc / twgocdn.cc is not the ppt family: its gate is a
-			// /unlock.php JSON endpoint that answers with a token-signed
-			// viewer URL on twgocdn.cc.
-			streams, err = extractTwgo(c, *pageURL, *pass)
-			if err != nil {
-				fatal(err)
-			}
-		} else if isLiurlURL(*pageURL) {
-			// liurl.cc is not the ppt family: its gate is a JSON
-			// /api/unlock endpoint that answers with a token-signed
-			// content page, and a wrong password is a real 401.
-			streams, err = extractLiurl(c, *pageURL, *pass)
-			if err != nil {
-				fatal(err)
-			}
-		} else {
+			handled = true
+			break
+		}
+		if !handled {
+			// The ppt family (lurl.cc / lurlcdn.cc / myppt.cc) uses the
+			// session-based unlock flow; everything else fell through here
+			// because it is not one of the dedicated site unlockers.
 			gated, err := c.unlockLurl(*pageURL, *pass)
 			if err != nil {
 				fatal(err)
@@ -143,14 +152,13 @@ func main() {
 					fatal(err)
 				}
 				if len(streams) == 0 && !*images {
-					// The ppt family (lurl.cc / lurlcdn.cc / myppt.cc)
-					// answers SUCCESS even for a wrong password; the real
-					// check is whether the re-fetched page now exposes
-					// media. With -images an image-only page (lurl.cc photo
-					// albums) legitimately has no video, so leave the verdict
-					// to the final emptiness check below: extractImages still
-					// needs the session this unlock left in the jar, and it
-					// runs after this block.
+					// The ppt family answers SUCCESS even for a wrong
+					// password; the real check is whether the re-fetched
+					// page now exposes media. With -images an image-only
+					// page (lurl.cc photo albums) legitimately has no video,
+					// so leave the verdict to the final emptiness check
+					// below: extractImages still needs the session this
+					// unlock left in the jar, and it runs after this block.
 					fatal(fmt.Errorf("password unlock succeeded but %s still exposes no media (wrong password?)", *pageURL))
 				}
 			}

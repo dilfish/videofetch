@@ -36,6 +36,26 @@ func kindOf(u string) string {
 	return "direct"
 }
 
+// mediaTag is one <video>, <source> or <img> tag's src attribute in document
+// order. Site unlock flows share the same three tag names but each keeps only
+// the URLs it trusts (host, extension, /media/ path), so parsing the tags is
+// shared and the filtering stays per site.
+type mediaTag struct {
+	tag string // lower-case tag name: video, source or img
+	src string // raw src attribute value
+}
+
+var mediaTagSrcRe = regexp.MustCompile(`(?is)<(video|source|img)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']`)
+
+// mediaTags collects media tag src attributes in document order.
+func mediaTags(body []byte) []mediaTag {
+	var out []mediaTag
+	for _, m := range mediaTagSrcRe.FindAllSubmatch(body, -1) {
+		out = append(out, mediaTag{tag: strings.ToLower(string(m[1])), src: string(m[2])})
+	}
+	return out
+}
+
 func resolveURL(base *url.URL, raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {

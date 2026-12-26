@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
-	"regexp"
 	"strings"
 )
 
@@ -29,8 +27,6 @@ import (
 // page cannot be reached from the original link; extractTwgo follows it and
 // parses the returned HTML directly. The PHPSESSID the unlock sets is kept in
 // a cookie jar in case the viewer page checks it.
-
-var twgoTagSrcRe = regexp.MustCompile(`(?is)<(?:video|source|img)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']`)
 
 // isTwgoURL reports whether raw is a TWGO page host. Media is served from
 // i<N>.twgocdn.cc and the asset host is twgo.cc; only the exact page hosts
@@ -106,8 +102,8 @@ func twgoMedia(pageURL string, body []byte) []Stream {
 	}
 	var streams []Stream
 	seen := map[string]bool{}
-	for _, m := range twgoTagSrcRe.FindAllSubmatch(body, -1) {
-		abs := resolveURL(base, strings.TrimSpace(string(m[1])))
+	for _, t := range mediaTags(body) {
+		abs := resolveURL(base, strings.TrimSpace(t.src))
 		if abs == "" || seen[abs] {
 			continue
 		}
@@ -140,11 +136,9 @@ type twgoUnlockResponse struct {
 // streams on the token-signed viewer page. A page that already exposes media
 // (no gate form) is read directly without posting.
 func extractTwgo(c *Client, pageURL, password string) ([]Stream, error) {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+	if err := c.newSession(); err != nil {
 		return nil, err
 	}
-	c.http.Jar = jar
 
 	body, final, err := c.GetBytesFinal(pageURL)
 	if err != nil {
@@ -170,29 +164,19 @@ func extractTwgo(c *Client, pageURL, password string) ([]Stream, error) {
 		"password": {password},
 	}
 	origin := final.Scheme + "://" + final.Host
-	req, err := http.NewRequest(http.MethodPost, origin+"/unlock.php", strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	c.applyHeaders(req)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Referer", final.String())
-	resp, err := c.do(req)
+	status, data, err := c.postForm(origin+"/unlock.php", form, map[string]string{
+		"Accept":  "application/json",
+		"Referer": final.String(),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("twgo unlock POST: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }() // body is read below
-	data, err := readAllLimited(resp.Body, maxResponseBytes)
-	if err != nil {
-		return nil, fmt.Errorf("twgo unlock POST: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("twgo unlock POST: %s", resp.Status)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("twgo unlock POST: %d %s", status, http.StatusText(status))
 	}
 	var out twgoUnlockResponse
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("twgo unlock: unexpected response (HTTP %s)", resp.Status)
+		return nil, fmt.Errorf("twgo unlock: unexpected response (HTTP %d)", status)
 	}
 	if out.Wrong || out.Go == "" {
 		msg := out.Text

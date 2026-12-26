@@ -36,8 +36,6 @@ var liurlHostSuffix = "liurl.cc"
 var (
 	liurlCodeRe        = regexp.MustCompile(`(?i)\bconst\s+CODE\s*=\s*"([^"]{1,64})"`)
 	liurlRequirePwRe   = regexp.MustCompile(`(?i)\bREQUIRE_PASSWORD\s*=\s*(true|false)`)
-	liurlTagSrcRe      = regexp.MustCompile(`(?is)<(video|source|img)\b[^>]*?\bsrc\s*=\s*"([^"]+)"`)
-	liurlTagSrcAltRe   = regexp.MustCompile(`(?is)<(video|source|img)\b[^>]*?\bsrc\s*=\s*'([^']+)'`)
 	liurlQuotedMediaRe = regexp.MustCompile(`["']((?:https?:)?/[^"'\s]+\.(?:m3u8|mp4|webm|mov)(?:\?[^"'\s]*)?)["']`)
 )
 
@@ -131,16 +129,12 @@ func liurlMedia(c *Client, pageURL string, body []byte) []Stream {
 		streams = append(streams, s)
 	}
 
-	for _, re := range []*regexp.Regexp{liurlTagSrcRe, liurlTagSrcAltRe} {
-		for _, m := range re.FindAllSubmatch(body, -1) {
-			tag := strings.ToLower(string(m[1]))
-			src := string(m[2])
-			switch tag {
-			case "img":
-				add(src, Stream{Kind: "image", Label: "liurl-image"})
-			default:
-				add(src, Stream{Kind: kindOf(src), Label: "liurl"})
-			}
+	for _, t := range mediaTags(body) {
+		switch t.tag {
+		case "img":
+			add(t.src, Stream{Kind: "image", Label: "liurl-image"})
+		default:
+			add(t.src, Stream{Kind: kindOf(t.src), Label: "liurl"})
 		}
 	}
 	// Quoted absolute/relative URLs that carry a media extension (a large
