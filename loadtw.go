@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -164,23 +163,12 @@ func loadtwMedia(pageURL string, body []byte, includeImages bool) []Stream {
 // automatically; the body is drained and discarded because the caller
 // re-fetches the page to see which gate (if any) is left.
 func (c *Client) loadtwPostForm(pageURL string, form url.Values) error {
-	req, err := http.NewRequest(http.MethodPost, pageURL, strings.NewReader(form.Encode()))
+	status, _, err := c.postForm(pageURL, form, map[string]string{"Referer": pageURL})
 	if err != nil {
 		return err
 	}
-	c.applyHeaders(req)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Referer", pageURL)
-	resp, err := c.do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }() // body is read below; close error cannot be acted on
-	if _, err := readAllLimited(resp.Body, maxResponseBytes); err != nil {
-		return fmt.Errorf("read reply: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("POST %s: %s", pageURL, resp.Status)
+	if status != http.StatusOK {
+		return fmt.Errorf("POST %s: %d %s", pageURL, status, http.StatusText(status))
 	}
 	return nil
 }
@@ -191,11 +179,9 @@ func (c *Client) loadtwPostForm(pageURL string, form url.Values) error {
 // a clear error; a rejected password leaves the password form in place and
 // is reported as such.
 func extractLoadtw(c *Client, pageURL, password string, includeImages bool) ([]Stream, error) {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+	if err := c.newSession(); err != nil {
 		return nil, err
 	}
-	c.http.Jar = jar
 
 	body, final, err := c.GetBytesFinal(pageURL)
 	if err != nil {
