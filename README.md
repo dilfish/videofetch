@@ -78,12 +78,13 @@ go build -o ./videofetch .
 
 # 站点解锁：页面初始抓不到流时走站点解锁流程
 # （支持 lurl.cc / lurlcdn.cc / myppt.cc 的同一套密码门、drrop.cc 密码视频、
-#   liurl.cc 的 LiURL 密码门、load.tw 年龄+密码门、urlo.cc 年龄门）
+#   liurl.cc 的 LiURL 密码门、twgo.cc / twgocdn.cc 的 TWGO 密码门、load.tw 年龄+密码门、urlo.cc 年龄门）
 ./videofetch -url https://lurl.cc/h3Uvq -list -ex -pass 1113
 ./videofetch -url https://lurlcdn.cc/d/AbCdE -list -ex -pass 1113
 ./videofetch -url https://myppt.cc/s/AbCdE -list -ex -pass 1113
 ./videofetch -url https://drrop.cc/v/0728148421 -list -ex -pass 6666
 ./videofetch -url https://liurl.cc/jBC52P -list -ex -pass 1211
+./videofetch -url https://twgo.cc/iwCDXS -list -ex -pass 1226
 ./videofetch -url https://urlo.cc/kQIFpKG -list -ex -images
 ./videofetch -url https://load.tw/kcz9IR -list -ex -pass 1219 -images
 
@@ -111,7 +112,7 @@ go build -o ./videofetch .
 | `-workers` | 8 | HLS 分片并发数 |
 | `-timeout` | 60 | HTTP 响应头超时（秒）；同时作为响应体读取的空闲超时，超过该时长没有新数据会中止 |
 | `-images` | false | 同时提取 `<img>` 图片附件：在 `-list` 里以 kind `image` 显示，按直链下载；懒加载属性（`data-src`/`ess-data`/`file` 等）优先于 `src`，同域图片（logo/头像/表情）自动跳过；`canvas_img('<url>')` 画到 `<canvas>` 的附件（lurl.cc 照片页）同样提取，记为 label `canvas` 且不做同域过滤；单张失败只跳过不中断。`-pick` 行号同样适用 |
-| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效；liurl.cc：POST /api/unlock/<code> 换带 token 的内容页再解析 /media/ 的 302 落地地址，token 1 小时有效；load.tw 年龄+密码门：先 POST _confirm_adult=1 过 18 岁确认，再 POST password 过密码门（同一 URL + _csrf + session cookie），只取内容页 media-stack 里的媒体；urlo.cc 年龄门：POST /api/age-gate 拿 urlo_age_ok/urlo_ad_seq cookie 后重抓内容页，媒体在 media.urlo.cc 裸链直下）。无锁页面自动退回普通提取，默认行为不变 |
+| `-ex` | false | 常规提取不到流时尝试站点解锁流程（支持 lurl.cc / lurlcdn.cc / myppt.cc 同一套密码门：算 pp_a 反爬哈希 → POST session.php → 带 cookie 重抓页面；drrop.cc 密码视频：POST verify-password 换签名流地址，token 5 分钟有效；liurl.cc：POST /api/unlock/<code> 换带 token 的内容页再解析 /media/ 的 302 落地地址，token 1 小时有效；twgo.cc / twgocdn.cc 密码门：算 pp_a 反爬哈希 → POST /unlock.php 换带 k token 的 twgocdn.cc 查看页 → 抓页面取 <source> 直链；load.tw 年龄+密码门：先 POST _confirm_adult=1 过 18 岁确认，再 POST password 过密码门（同一 URL + _csrf + session cookie），只取内容页 media-stack 里的媒体；urlo.cc 年龄门：POST /api/age-gate 拿 urlo_age_ok/urlo_ad_seq cookie 后重抓内容页，媒体在 media.urlo.cc 裸链直下）。无锁页面自动退回普通提取，默认行为不变 |
 | `-pass` | 无 | `-ex` 站点解锁用的密码；这套 ppt 系密码门对错误密码也可能回 SUCCESS，真实判据是解锁后页面有无媒体，拿不到会报 "wrong password?"；drrop 错误密码直接报 wrong_password；liurl 错误密码回 401 `密碼錯誤，請再試一次`；load.tw 错密码后页面仍停在密码表单，报 wrong password |
 
 ## 局域网视频服务
@@ -144,9 +145,9 @@ go build -o ./videofetch .
 - **被墙域名**：加 `-proxy socks5://...`，代理端解析 DNS 避免污染。
 - **不支持的**：DRM（Widevine / FairPlay）、`SAMPLE-AES` 加密、`BYTERANGE` 分片（少见，遇到会明确报错而不是产出坏文件）。
 
-## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc / liurl.cc / load.tw / urlo.cc）
+## 站点解锁原理（lurl.cc / lurlcdn.cc / myppt.cc / drrop.cc / liurl.cc / twgo.cc / load.tw / urlo.cc）
 
-这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go` / `liurl.go` / `loadtw.go` / `urlo.go`）：
+这些站普通提取拿不到流，原因各不相同，`-ex` 里走的是各自专门流程（`lurl.go` / `drrop.go` / `liurl.go` / `twgo.go` / `loadtw.go` / `urlo.go`）：
 
 **lurl.cc / lurlcdn.cc / myppt.cc —— 同一套页面密码门 + 反爬哈希**
 
@@ -194,6 +195,13 @@ go build -o ./videofetch .
 - 解锁后的内容页把附件放在 `<div class="media-stack">` 容器里：`<img src="https://storep.load.tw/u/…jpg">` 和 `<video src="https://storep.load.tw/u/…mp4">`；媒体在 `storep.load.tw`，裸链直接可下
 - 页面其余部分还有 logo、house-ad 横幅（`storep.load.tw/ads/…webp`）、博客封面等站外图，所以 `loadtwMedia` 只解析 media-stack 容器，并且 `-images` 的通用图片扫描对 load.tw 页面跳过（避免重复和广告图）
 - 错密码时 POST 后页面仍停在密码表单，直接报 wrong password；`storep.load.tw` / `store.load.tw` 媒体域不算页面域名（`isLoadtwURL` 排除）
+
+**twgo.cc / twgocdn.cc —— 另一套密码门（TWGO），JSON 解锁 + 带 k token 的查看页**（`twgo.go`）
+
+- `twgocdn.cc/t/<code>` 302 到 `twgo.cc/<code>`；门页表单 `#tw_pw_form` 带隐藏的 `code`、`pp_t`、`pp_n` 和 `pp_a`（`data-pp` 种子，同一套 FNV 变体哈希 `computePpA`），密码字段名就是 `password`
+- 解锁：`POST /unlock.php`（`code` / `pp_t` / `pp_n` / `pp_a` / `password`，`Accept: application/json`）→ `{"type":"SUCCESS","go":"https://twgocdn.cc/t/<code>?k=…"}`；错密码回 `{"wrong":true,"text":"密碼錯誤"}`
+- 查看页只能通过 `go` 地址的 k token 打开，页面里是 `<video><source src="https://i1.twgocdn.cc/…mov">`；`twgoMedia` 只认 `iN.twgocdn.cc` 上的媒体，过滤掉 `twgo.cc` 自身的新闻封面等资源
+- 解锁响应里的 PHPSESSID 留在 client 的 cookie jar 里，同时把 Referer 设成 go 地址后再抓查看页
 
 **mork.ro —— 签名链绑定页面会话，改走站点自带的 ?mf=1 渲染**（`mork.go`，自动生效，不需要 `-ex`）
 
